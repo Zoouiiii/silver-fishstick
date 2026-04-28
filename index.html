@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>打怪刷装备 - 暗影传说</title>
+    <style>
+        :root {
+            --bg: #1a1a2e;
+            --panel: #16213e;
+            --border: #0f3460;
+            --text: #e0e0e0;
+            --gold: #ffd700;
+        }
+        * { margin:0; padding:0; box-sizing:border-box; }
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Microsoft YaHei', sans-serif;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #app {
+            width: 1000px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 15px;
+        }
+        .topbar { text-align: center; }
+        .topbar h1 { color: var(--gold); letter-spacing: 4px; }
+        .main { display: flex; gap: 10px; flex-wrap: wrap; }
+        .panel {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px;
+            flex: 1;
+            min-width: 280px;
+            max-height: 450px;
+            overflow-y: auto;
+        }
+        .panel h3 { border-bottom: 1px solid #333; padding-bottom: 5px; color: #ccc; }
+        .row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 0.9em; }
+        .row .v { font-weight: bold; }
+        .slot, .bag-item {
+            background: #111; border:1px solid #2a2a40; padding:5px 8px;
+            margin:2px 0; border-radius:4px; font-size:0.8em; cursor:pointer;
+            display:flex; justify-content: space-between;
+        }
+        .slot:hover, .bag-item:hover { border-color: var(--gold); }
+        .monster-card {
+            background: #1a1a28; border:1px solid #333; border-radius: 8px;
+            padding:8px; margin:4px 0; cursor:pointer; display:flex; gap:10px; align-items:center;
+        }
+        .monster-card:hover { border-color:#ff4444; }
+        .monster-avatar { font-size:2em; width:45px; text-align:center; }
+        .btn {
+            padding:6px 12px; border-radius:5px; border:1px solid #555;
+            background:#222; color:#ddd; cursor:pointer; margin:2px; font-size:0.8em;
+        }
+        .btn:hover { background:#444; border-color:var(--gold); }
+        .btn.gold { background:#2a1a0a; border-color:#8b6914; color:var(--gold); }
+        .log { background: #0a0a15; height:200px; overflow-y:auto; font-size:0.75em; padding:6px; border-radius:6px; font-family:monospace; }
+        .log .dmg { color:#ff6b6b; } .log .loot { color:#ffd700; } .log .info { color:#aaa; }
+    </style>
+</head>
+<body>
+<div id="app">
+    <div class="topbar"><h1>⚔️ 暗影传说 - 打怪刷装备 ⚔️</h1></div>
+    <div class="main">
+        <!-- 角色面板 -->
+        <div class="panel" id="charPanel"><h3>🦸 角色</h3><div id="charInfo"></div><h4>装备栏</h4><div id="equipSlots"></div>
+        <button class="btn gold" onclick="levelUp()">⭐ 角色升级</button></div>
+        <!-- 怪物列表 -->
+        <div class="panel"><h3>👹 怪物</h3><div id="monsterList"></div></div>
+        <!-- 战斗日志 + 背包 -->
+        <div class="panel"><h3>📜 战斗日志</h3><div class="log" id="log"></div>
+        <h4>🎒 背包</h4><div id="bagPanel" style="max-height:150px;overflow-y:auto;"></div>
+        <div id="materials"></div></div>
+    </div>
+</div>
+
+<script>
+// ================== 随机中文名 ==================
+function randomName() {
+    const surnames = ['李','王','张','刘','陈','杨','赵','黄','周','吴'];
+    const names = ['天','宇','浩','轩','文','博','毅','锋','辰','逸','雪','瑶','月','灵','霜','冰','蝶','凤'];
+    const s = surnames[Math.floor(Math.random()*surnames.length)];
+    const n1 = names[Math.floor(Math.random()*names.length)];
+    const n2 = Math.random()<0.5 ? names[Math.floor(Math.random()*names.length)] : '';
+    return s + n1 + n2;
+}
+
+// ================== 装备特效（10个接口） ==================
+const EFFECTS = ['bleed','poison','lifesteal','crit','dodge','reflect','shield','swift','penetrate','thorn'];
+class Equipment {
+    constructor(type, rarity) { // rarity 0白~5暗金
+        this.type = type; this.rarity = rarity;
+        this.effects = []; // 随机3个
+        this.attack=0; this.defense=0; this.health=0; this.mana=0;
+        this.init();
+    }
+    init() {
+        // 随机3个效果
+        let arr = [...EFFECTS].sort(()=>Math.random()-0.5).slice(0,3);
+        this.effects = arr;
+        let base = 2 + this.rarity*3;
+        let rand = ()=> Math.floor(base + Math.random()*(1+this.rarity));
+        switch(this.type) {
+            case '武器': this.attack = rand()+this.rarity*2; this.mana = Math.floor(rand()/2); break;
+            case '帽子': this.defense = rand(); this.health = rand(); break;
+            case '衣服': this.defense = rand()+this.rarity; this.health = rand()+this.rarity; break;
+            case '裤子': this.defense = rand(); this.health = Math.floor(rand()/2); break;
+            case '鞋子': this.defense = Math.floor(rand()/2); this.attack = Math.floor(rand()/2); break;
+            case '项链': this.attack = rand(); this.mana = rand()+this.rarity; break;
+            case '戒指': this.attack = rand()+this.rarity; this.mana = Math.floor(rand()/2); break;
+        }
+        this.health = this.health || Math.floor(Math.random()*(1+this.rarity));
+        this.attack = this.attack || 0;
+        this.defense = this.defense || 0;
+    }
+    getValue(effect) {
+        if (!this.effects.includes(effect)) return 0;
+        let b = 5 + this.rarity*6;
+        switch(effect) {
+            case 'bleed': return Math.floor(b*0.8);
+            case 'poison': return Math.floor(b*0.5);
+            case 'lifesteal': return Math.floor(b*0.7);
+            case 'crit': return Math.floor(b*0.6);
+            case 'dodge': return Math.floor(b*0.5);
+            case 'reflect': return Math.floor(b*0.7);
+            case 'shield': return Math.floor(b*0.9);
+            case 'swift': return Math.floor(b*0.8);
+            case 'penetrate': return Math.floor(b*0.6);
+            case 'thorn': return Math.floor(b*0.5);
+        }
+        return 0;
+    }
+    toString() {
+        let r = ['白','蓝','绿','紫','黄','暗金'][this.rarity];
+        return `[${r}]${this.type}(攻+${this.attack} 防+${this.defense} 命+${this.health} 法+${this.mana})`;
+    }
+    getSellPrice() { return (this.rarity+1)*15 + Math.floor(Math.random()*20); }
+}
+
+// ================== 角色类 ==================
+class Character {
+    constructor(name, job) {
+        this.name = name; this.job = job; this.level=1; this.exp=0; this.gold=50;
+        this.materials = {石头:0,木材:0,皮毛:0};
+        this.equip = {帽子:null,武器:null,衣服:null,裤子:null,鞋子:null,项链:null,戒指:null};
+        this.bag = [];
+        this.initStats();
+        this.hp = this.maxhp;
+    }
+    initStats() {
+        switch(this.job) {
+            case '战士': this.bhp=150; this.batk=18; this.bdef=14; this.bmana=6; break;
+            case '法师': this.bhp=90; this.batk=12; this.bdef=7; this.bmana=30; break;
+            case '弓箭手': this.bhp=110; this.batk=22; this.bdef=9; this.bmana=14; break;
+        }
+    }
+    get atk() { let t=this.batk+this.level*2; for(let e of Object.values(this.equip)) if(e)t+=e.attack; return t; }
+    get def() { let t=this.bdef+this.level; for(let e of Object.values(this.equip)) if(e)t+=e.defense; return t; }
+    get maxhp() { let t=this.bhp+this.level*8; for(let e of Object.values(this.equip)) if(e)t+=e.health; return t; }
+    get mana() { let t=this.bmana+this.level; for(let e of Object.values(this.equip)) if(e)t+=e.mana; return t; }
+    get power() { return Math.floor(this.atk*2+this.def*1.5+this.maxhp*0.5+this.mana); }
+    get expNeed() { return this.level*100+this.level*this.level*20; }
+    getAllEffects() {
+        let eff = {};
+        for(let e of Object.values(this.equip)) if(e) for(let ef of e.effects) eff[ef] = (eff[ef]||0) + e.getValue(ef);
+        return eff;
+    }
+    equipItem(item) {
+        let old = this.equip[item.type];
+        if(old) this.bag.push(old);
+        this.equip[item.type] = item;
+        this.hp = Math.min(this.hp, this.maxhp);
+    }
+    heal(n) { this.hp = Math.min(this.maxhp, this.hp + n); }
+    takeDamage(raw) {
+        let eff = this.getAllEffects();
+        let dodge = eff['dodge']||0;
+        if(dodge>0 && Math.random()*100 < Math.min(dodge,40)) return {dodged:true, dmg:0, reflect:0};
+        let shield = eff['shield']||0;
+        let dmg = Math.max(1, raw - Math.floor(this.def*0.6) - shield);
+        this.hp -= dmg;
+        let reflect = (eff['reflect']||0) + (eff['thorn']||0);
+        let refDmg = Math.floor(raw * (eff['reflect']||0)/100) + (eff['thorn']||0);
+        return {dodged:false, dmg, reflect:refDmg};
+    }
+    gainExp(n) {
+        this.exp += n;
+        while(this.exp >= this.expNeed) {
+            this.exp -= this.expNeed;
+            this.level++;
+            this.hp = this.maxhp;
+            addLog('loot', `⭐ 升级！等级 ${this.level}`);
+        }
+    }
+}
+
+// ================== 怪物类 ==================
+class Monster {
+    constructor(name, icon, hp, atk, def, exp, gold, type, isBoss=false) {
+        this.name=name; this.icon=icon; this.maxhp=hp; this.atk=atk; this.def=def;
+        this.exp=exp; this.gold=gold; this.type=type; this.isBoss=isBoss;
+        this.hp=hp;
+    }
+    get power() { return Math.floor(this.atk*2+this.def*1.5+this.maxhp*0.5); }
+    takeDamage(raw, pen=0) {
+        let effDef = Math.floor(this.def * (1-pen/100));
+        let dmg = Math.max(1, raw - Math.floor(effDef*0.5));
+        this.hp -= dmg;
+        return dmg;
+    }
+    getDropProbs() {
+        return this.isBoss ? [0.05,0.15,0.25,0.25,0.20,0.10] : [0.35,0.28,0.18,0.11,0.06,0.02];
+    }
+    getEquipChance() { return this.isBoss?0.85:0.55; }
+    getMatChance() { return this.isBoss?0.9:0.7; }
+}
+
+// ================== 初始化怪物列表 ==================
+const monsters = [
+    new Monster('史莱姆', '🟢', 55,9,4,25,12,'slime'),
+    new Monster('骷髅兵', '💀', 75,13,6,40,18,'skeleton'),
+    new Monster('哥布林', '👺', 65,11,5,35,15,'goblin'),
+    new Monster('暗影狼', '🐺', 85,15,7,50,22,'wolf'),
+    new Monster('史莱姆王', '🟢👑', 160,22,10,100,50,'slimeKing',true),
+    new Monster('骷髅将军', '💀👑', 210,30,14,150,70,'sking',true),
+    new Monster('哥布林首领', '👺👑', 185,26,12,130,60,'gobKing',true),
+    new Monster('暗影狼王', '🐺👑', 240,34,16,180,85,'wolfKing',true),
+];
+
+// ================== 游戏状态 ==================
+let player;
+let activeMonster = null;
+let battleLock = false;
+
+function addLog(cls, msg) {
+    let log = document.getElementById('log');
+    log.innerHTML += `<div class="${cls}">${msg}</div>`;
+    log.scrollTop = log.scrollHeight;
+}
+
+function renderAll() {
+    if(!player) return;
+    // 角色信息
+    let ci = document.getElementById('charInfo');
+    ci.innerHTML = `姓名:${player.name} 职业:${player.job} Lv.${player.level}<br>
+    生命:${player.hp}/${player.maxhp} 攻击:${player.atk} 防御:${player.def}<br>
+    法力:${player.mana} 战力:${player.power} 金币:${player.gold}<br>
+    经验:${player.exp}/${player.expNeed}`;
+    // 装备栏
+    let slots = document.getElementById('equipSlots');
+    slots.innerHTML = '';
+    for(let [s,item] of Object.entries(player.equip)) {
+        let div = document.createElement('div');
+        div.className = 'slot';
+        div.innerHTML = `<span>${s}</span><span>${item?item.toString():'空'}</span>`;
+        div.onclick = ()=> { if(!battleLock && item) { player.bag.push(item); player.equip[s]=null; renderAll(); addLog('info','卸下了'+item.toString()); } };
+        slots.appendChild(div);
+    }
+    // 背包
+    let bagDiv = document.getElementById('bagPanel');
+    bagDiv.innerHTML = '';
+    player.bag.forEach((item,i)=>{
+        let d = document.createElement('div');
+        d.className = 'bag-item';
+        d.innerHTML = `<span>${item.toString()}</span> <span>
+            <button onclick="equipBag(${i})" class="btn">装</button>
+            <button onclick="sellBag(${i})" class="btn">售</button>
+            <button onclick="dropBag(${i})" class="btn">弃</button></span>`;
+        bagDiv.appendChild(d);
+    });
+    // 材料
+    document.getElementById('materials').innerHTML = `石头:${player.materials.石头} 木材:${player.materials.木材} 皮毛:${player.materials.皮毛}`;
+    // 怪物列表
+    let ml = document.getElementById('monsterList');
+    ml.innerHTML = '';
+    monsters.forEach(m=>{
+        let card = document.createElement('div');
+        card.className = 'monster-card';
+        card.innerHTML = `<span class="monster-avatar">${m.icon}</span><span>${m.name}<br>❤${m.maxhp} ⚔${m.atk} 🛡${m.def} ⚡${m.power}<br>经验+${m.exp} 金+${m.gold}</span>`;
+        card.onclick = ()=> startBattle(m);
+        ml.appendChild(card);
+    });
+}
+
+function equipBag(i) {
+    if(battleLock) return;
+    let item = player.bag[i];
+    player.bag.splice(i,1);
+    player.equipItem(item);
+    addLog('info','装备了 '+item.toString());
+    renderAll();
+}
+function sellBag(i) {
+    if(battleLock) return;
+    let item = player.bag.splice(i,1)[0];
+    let price = item.getSellPrice();
+    player.gold += price;
+    addLog('loot','售出获得'+price+'金币');
+    renderAll();
+}
+function dropBag(i) {
+    if(battleLock) return;
+    let item = player.bag.splice(i,1)[0];
+    addLog('info','丢弃了 '+item.toString());
+    renderAll();
+}
+
+// ================== 战斗系统 ==================
+async function startBattle(monster) {
+    if(battleLock) return;
+    battleLock = true;
+    activeMonster = monster;
+    monster.hp = monster.maxhp; // 重置
+    addLog('info', `⚔️ 迎战 ${monster.name}！`);
+    let eff = player.getAllEffects();
+    let swift = eff['swift']||0;
+    let playerSpeed = 50 + swift + Math.random()*30;
+    let monsterSpeed = 40 + Math.random()*40;
+    let turn = playerSpeed >= monsterSpeed;
+    if(turn) addLog('info','⚡ 先手！');
+    // 战斗循环
+    while(player.hp>0 && monster.hp>0) {
+        if(turn) {
+            // 玩家攻击
+            let atk = player.atk;
+            let critChance = eff['crit']||0;
+            let isCrit = Math.random()*100 < Math.min(critChance,50);
+            if(isCrit) atk = Math.floor(atk*1.8);
+            let pen = eff['penetrate']||0;
+            let dmg = monster.takeDamage(atk, pen);
+            let msg = `🗡️ 对${monster.name}造成${dmg}伤害`;
+            if(isCrit) msg += ' 暴击！';
+            let bleed = eff['bleed']||0;
+            if(bleed>0 && monster.hp>0) { let bdmg = bleed; monster.hp-=bdmg; msg += ` +🩸${bdmg}`; }
+            let lifesteal = eff['lifesteal']||0;
+            if(lifesteal>0) { let heal = Math.floor(dmg*lifesteal/100); player.heal(heal); if(heal>0) msg+=` +💚${heal}`; }
+            addLog('dmg', msg);
+        } else {
+            // 怪物攻击
+            let raw = monster.atk + Math.floor(Math.random()*5);
+            let res = player.takeDamage(raw);
+            if(res.dodged) addLog('info', `${monster.name}攻击被闪避！`);
+            else {
+                addLog('dmg', `${monster.name}造成${res.dmg}伤害`);
+                if(res.reflect>0 && monster.hp>0) { monster.hp -= res.reflect; addLog('dmg',`反伤${res.reflect}`); }
+            }
+        }
+        // 中毒每回合
+        let poison = eff['poison']||0;
+        if(poison>0 && monster.hp>0) { monster.hp-=poison; addLog('dmg',`☠️ 中毒${poison}`); }
+        if(player.hp<=0) { addLog('dmg','💀 你被击败了'); let lost=Math.min(player.gold, Math.floor(player.gold*0.2)+5); player.gold-=lost; addLog('info','损失金币'+lost); player.hp=player.maxhp; break; }
+        if(monster.hp<=0) { addLog('loot',`🎉 击败${monster.name}`); onWin(monster); break; }
+        turn = !turn;
+        await sleep(350);
+    }
+    battleLock = false;
+    activeMonster = null;
+    renderAll();
+}
+function sleep(ms) { return new Promise(r=>setTimeout(r,ms)); }
+
+function onWin(m) {
+    player.gainExp(m.exp);
+    player.gold += m.gold;
+    // 掉落装备
+    if(Math.random() < m.getEquipChance()) {
+        let probs = m.getDropProbs();
+        let r = Math.random(), sum=0, rarity=0;
+        for(let i=0;i<probs.length;i++) { sum+=probs[i]; if(r<sum){rarity=i;break;} }
+        let types = ['帽子','武器','衣服','裤子','鞋子','项链','戒指'];
+        let type = types[Math.floor(Math.random()*types.length)];
+        let eq = new Equipment(type, rarity);
+        if(player.bag.length<30) { player.bag.push(eq); addLog('loot','获得装备：'+eq.toString()); }
+        else addLog('info','背包满，装备丢失');
+    }
+    // 掉落材料
+    if(Math.random() < m.getMatChance()) {
+        let mats = ['石头','木材','皮毛'];
+        let mat = mats[Math.floor(Math.random()*mats.length)];
+        let amt = m.isBoss ? Math.floor(Math.random()*3)+2 : 1;
+        player.materials[mat] += amt;
+        addLog('loot',`获得材料：${mat} x${amt}`);
+    }
+}
+
+function levelUp() {
+    if(player.exp >= player.expNeed) {
+        player.exp -= player.expNeed;
+        player.level++;
+        player.hp = player.maxhp;
+        addLog('loot','⭐ 升级！等级 '+player.level);
+        renderAll();
+    } else alert('经验不足');
+}
+
+// 初始化游戏
+function init() {
+    player = new Character(randomName(), '战士');
+    let weapon = new Equipment('武器',0);
+    player.equipItem(weapon);
+    addLog('info',`欢迎，${player.name}！初始装备：${weapon.toString()}`);
+    renderAll();
+}
+init();
+</script>
+</body>
+</html>
